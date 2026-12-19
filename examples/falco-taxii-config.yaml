@@ -1,7 +1,7 @@
 receivers:
   file_log:
     include:
-      - ${env:TESTDATA_DIR}/falco/events.log
+      - ${env:TEST_DATA_DIR}/falco/events.log
     start_at: beginning
     operators:
       # Parse Falco JSON event (one object per line).

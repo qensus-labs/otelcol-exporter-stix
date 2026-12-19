@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      TESTDATA_DIR: ${{ github.workspace }}/testdata
+      TEST_DATA_DIR: ${{ github.workspace }}/test/data
       TAXII_URL: http://127.0.0.1:9080
       TAXII_COLLECTION: 91a7b528-80eb-42ed-a74d-c6fbd5a26116
       TAXII_API_ROOT: http://127.0.0.1:9080/trustgroup1/
@@ -36,17 +36,20 @@ jobs:
         run: |
           builder --config builder-config.yaml
 
+      - name: Build Medallion image
+        run: |
+          docker build -t medallion-taxii:ci test/docker/
+
       - name: Start Medallion TAXII server
         run: |
           docker run -d \
             --name medallion \
             -p 9080:5000 \
-            -e MEDALLION_BACKEND=memory \
-            -e SECRET_KEY=test-secret \
-            freetaxii/medallion:latest
+            medallion-taxii:ci
           # Wait until the discovery endpoint responds
           for i in $(seq 1 30); do
-            if curl -sf -H "Accept: application/taxii+json;version=2.1" \
+            if curl -sf \
+                -H "Accept: application/taxii+json;version=2.1" \
                 ${{ env.TAXII_URL }}/taxii2/ > /dev/null 2>&1; then
               echo "Medallion is ready"
               break
@@ -54,21 +57,6 @@ jobs:
             echo "Waiting for Medallion... ($i/30)"
             sleep 2
           done
-
-      - name: Seed Medallion collection
-        # POST a placeholder bundle so Medallion registers the collection
-        run: |
-          curl -sf -X POST \
-            -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
-            -H "Content-Type: application/taxii+json;version=2.1" \
-            -H "Accept: application/taxii+json;version=2.1" \
-            "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
-            -d '{
-              "type": "bundle",
-              "id": "bundle--00000000-0000-0000-0000-000000000000",
-              "spec_version": "2.1",
-              "objects": []
-            }' || true
 
       # ---------------------------------------------------------------
       # Apache pipeline
@@ -80,19 +68,18 @@ jobs:
 
       - name: Verify Apache SCOs (ipv4-addr + domain-name)
         run: |
-          OBJECTS=$(curl -sf \
+          curl -sf \
             -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
             -H "Accept: application/taxii+json;version=2.1" \
             "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps(d.get('objects',[])))")
-
-          echo "$OBJECTS" | python3 - <<'EOF'
+          | python3 - <<'EOF'
           import sys, json
-          objs = json.load(sys.stdin)
+          d = json.load(sys.stdin)
+          objs = d.get("objects", [])
           types = {o["type"] for o in objs}
           assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
           assert "domain-name" in types, f"missing domain-name, got: {types}"
-          print("Apache: OK — ipv4-addr and domain-name present")
+          print(f"Apache OK — {types}")
           EOF
 
       # ---------------------------------------------------------------
@@ -105,19 +92,18 @@ jobs:
 
       - name: Verify Hubble SCOs (ipv4-addr + domain-name)
         run: |
-          OBJECTS=$(curl -sf \
+          curl -sf \
             -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
             -H "Accept: application/taxii+json;version=2.1" \
             "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps(d.get('objects',[])))")
-
-          echo "$OBJECTS" | python3 - <<'EOF'
+          | python3 - <<'EOF'
           import sys, json
-          objs = json.load(sys.stdin)
+          d = json.load(sys.stdin)
+          objs = d.get("objects", [])
           types = {o["type"] for o in objs}
           assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
           assert "domain-name" in types, f"missing domain-name, got: {types}"
-          print("Hubble: OK — ipv4-addr and domain-name present")
+          print(f"Hubble OK — {types}")
           EOF
 
       # ---------------------------------------------------------------
@@ -130,22 +116,24 @@ jobs:
 
       - name: Verify Falco SCOs (ipv4-addr + domain-name + url + process)
         run: |
-          OBJECTS=$(curl -sf \
+          curl -sf \
             -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
             -H "Accept: application/taxii+json;version=2.1" \
             "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps(d.get('objects',[])))")
-
-          echo "$OBJECTS" | python3 - <<'EOF'
+          | python3 - <<'EOF'
           import sys, json
-          objs = json.load(sys.stdin)
+          d = json.load(sys.stdin)
+          objs = d.get("objects", [])
           types = {o["type"] for o in objs}
           for want in ("ipv4-addr", "domain-name", "url", "process"):
               assert want in types, f"missing {want}, got: {types}"
-          # Spot-check process fields
           procs = [o for o in objs if o["type"] == "process"]
           for p in procs:
               assert "name" in p, f"process missing name: {p}"
               assert "pid"  in p, f"process missing pid: {p}"
-          print(f"Falco: OK — {types}")
+          print(f"Falco OK — {types}")
           EOF
+
+      - name: Dump Medallion logs on failure
+        if: failure()
+        run: docker logs medallion

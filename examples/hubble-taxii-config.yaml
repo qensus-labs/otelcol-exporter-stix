@@ -1,7 +1,7 @@
 receivers:
   file_log:
     include:
-      - ${env:TESTDATA_DIR}/hubble/flows.log
+      - ${env:TEST_DATA_DIR}/hubble/flows.log
     start_at: beginning
     operators:
       # Parse the Hubble flow log JSON (one JSON object per line)
