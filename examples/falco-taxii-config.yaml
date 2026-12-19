@@ -1,0 +1,81 @@
+receivers:
+  file_log:
+    include:
+      - ${env:TEST_DATA_DIR}/falco/events.log
+    start_at: beginning
+    operators:
+      # Parse Falco JSON event (one object per line).
+      - type: json_parser
+        parse_from: body
+        parse_ints: true
+
+      # --- URL observable (new type vs Apache/Hubble examples) ---
+      # Extract http/https URL from the process command line.
+      # Guard with matches so the regex_parser only runs on entries that
+      # actually contain a URL — avoids pipeline errors for non-URL cmdlines.
+      - type: regex_parser
+        parse_from: attributes["output_fields"]["proc.cmdline"]
+        regex: '(?P<url_full>https?://\S+)'
+        if: 'attributes["output_fields"]["proc.cmdline"] != nil && attributes["output_fields"]["proc.cmdline"] matches "https?://"'
+
+      # Map the captured URL to the OTEL semantic convention
+      - type: move
+        from: attributes.url_full
+        to: attributes["url.full"]
+        if: 'attributes["url_full"] != nil'
+
+      # --- Network observables (network events only: fd.sip present) ---
+
+      # Source container/pod IP — ipv4-addr SCO
+      - type: move
+        from: attributes["output_fields"]["fd.sip"]
+        to: attributes["client.address"]
+        if: 'attributes["output_fields"]["fd.sip"] != nil'
+
+      # Remote peer IP (C2, mining pool, etc.) — ipv4-addr SCO
+      - type: move
+        from: attributes["output_fields"]["fd.rip"]
+        to: attributes["network.peer.address"]
+        if: 'attributes["output_fields"]["fd.rip"] != nil'
+
+      # Remote hostname resolved from the peer IP — domain-name SCO
+      - type: move
+        from: attributes["output_fields"]["fd.rip.name"]
+        to: attributes["server.address"]
+        if: 'attributes["output_fields"]["fd.rip.name"] != nil'
+
+      # --- Process observables (all events: proc.name / proc.pid present) ---
+
+      # Process name — process SCO (name field)
+      - type: move
+        from: attributes["output_fields"]["proc.name"]
+        to: attributes["process.name"]
+        if: 'attributes["output_fields"]["proc.name"] != nil'
+
+      # Process PID — process SCO (pid field)
+      - type: move
+        from: attributes["output_fields"]["proc.pid"]
+        to: attributes["process.pid"]
+        if: 'attributes["output_fields"]["proc.pid"] != nil'
+
+      # Process command line — process SCO (command_line field)
+      - type: move
+        from: attributes["output_fields"]["proc.cmdline"]
+        to: attributes["process.command_line"]
+        if: 'attributes["output_fields"]["proc.cmdline"] != nil'
+
+exporters:
+  stix:
+    mode: taxii
+    taxii:
+      APIRoot: http://127.0.0.1:9080/trustgroup1/
+      CollectionID: 91a7b528-80eb-42ed-a74d-c6fbd5a26116
+      BearerToken: "sandbox_12345"
+
+service:
+  pipelines:
+    logs:
+      receivers:
+        - file_log
+      exporters:
+        - stix

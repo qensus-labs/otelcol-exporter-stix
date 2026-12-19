@@ -1,0 +1,42 @@
+receivers:
+  file_log:
+    include:
+      - ${env:TEST_DATA_DIR}/hubble/flows.log
+    start_at: beginning
+    operators:
+      # Parse the Hubble flow log JSON (one JSON object per line)
+      - type: json_parser
+        parse_from: body
+
+      # Extract the source pod/workload IP as the client indicator (all flow types)
+      - type: move
+        from: attributes["flow"]["IP"]["source"]
+        to: attributes["client.address"]
+
+      # Extract DNS query name as domain indicator (L7/DNS flows only)
+      - type: move
+        from: attributes["flow"]["l7"]["dns"]["query"]
+        to: attributes["server.address"]
+        if: 'attributes["flow"]["Type"] == "L7"'
+
+      # Extract destination IP as peer indicator (L3/L4 direct connection flows)
+      - type: move
+        from: attributes["flow"]["IP"]["destination"]
+        to: attributes["network.peer.address"]
+        if: 'attributes["flow"]["Type"] == "L3_L4"'
+
+exporters:
+  stix:
+    mode: taxii
+    taxii:
+      APIRoot: http://127.0.0.1:9080/trustgroup1/
+      CollectionID: 91a7b528-80eb-42ed-a74d-c6fbd5a26116
+      BearerToken: "sandbox_12345"
+
+service:
+  pipelines:
+    logs:
+      receivers:
+        - file_log
+      exporters:
+        - stix

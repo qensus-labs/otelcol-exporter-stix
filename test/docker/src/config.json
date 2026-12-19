@@ -1,0 +1,17 @@
+{
+    "backend": {
+        "module": "medallion.backends.memory_backend",
+        "module_class": "MemoryBackend",
+        "filename": "/opt/taxii2/default_data.json"
+    },
+    "users": {
+        "admin": {
+            "password": "sandbox",
+            "bearer_token": "sandbox_12345",
+            "api_key": "1234567890"
+        }
+    },
+    "taxii": {
+        "max_page_size": 100
+    }
+}

@@ -1,0 +1,156 @@
+name: Pipeline Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+
+    env:
+      TEST_DATA_DIR: ${{ github.workspace }}/test/data
+      TAXII_URL: http://127.0.0.1:9080
+      TAXII_COLLECTION: 91a7b528-80eb-42ed-a74d-c6fbd5a26116
+      TAXII_API_ROOT: http://127.0.0.1:9080/trustgroup1/
+      TAXII_USER: admin
+      TAXII_PASS: sandbox
+      TAXII_TOKEN: sandbox_12345
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Install OCB
+        run: |
+          go install go.opentelemetry.io/collector/cmd/builder@v0.156.0
+
+      - name: Build otelcol-stix
+        run: |
+          builder --config builder-config.yaml
+
+      - name: Build Medallion image
+        run: |
+          docker build -t medallion-taxii:ci test/docker/
+
+      - name: Start Medallion TAXII server
+        run: |
+          docker run -d \
+            --name medallion \
+            -p 9080:5000 \
+            medallion-taxii:ci
+          # /taxii2/ requires auth — probe with credentials so 200 means ready.
+          # Use || echo "000" so curl connection errors don't abort bash -e.
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              -u "${{ env.TAXII_USER }}:${{ env.TAXII_PASS }}" \
+              -H "Accept: application/taxii+json;version=2.1" \
+              "${{ env.TAXII_URL }}/taxii2/" 2>/dev/null || echo "000")
+            if [ "$STATUS" = "200" ]; then
+              echo "Medallion is ready"
+              break
+            fi
+            echo "Waiting for Medallion... ($i/30) [status=$STATUS]"
+            sleep 2
+          done
+          if [ "$STATUS" != "200" ]; then
+            echo "Medallion did not become ready in time"
+            docker logs medallion
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------
+      # Helper: fetch current collection objects to a temp file
+      # ---------------------------------------------------------------
+
+      # ---------------------------------------------------------------
+      # Apache pipeline
+      # ---------------------------------------------------------------
+      - name: Run Apache pipeline
+        run: |
+          timeout 15 ./build/otelcol-stix \
+            --config examples/apache-taxii-config.yaml || true
+
+      - name: Verify Apache SCOs (ipv4-addr + domain-name)
+        run: |
+          curl -sf \
+            -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
+            -H "Accept: application/taxii+json;version=2.1" \
+            "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
+            -o /tmp/taxii_objects.json
+          python3 << 'EOF'
+          import json
+          d = json.load(open("/tmp/taxii_objects.json"))
+          objs = d.get("envelope", [])
+          types = {o["type"] for o in objs}
+          assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
+          assert "domain-name" in types, f"missing domain-name, got: {types}"
+          print(f"Apache OK — {types}")
+          EOF
+
+      # ---------------------------------------------------------------
+      # Hubble pipeline
+      # ---------------------------------------------------------------
+      - name: Run Hubble pipeline
+        run: |
+          timeout 15 ./build/otelcol-stix \
+            --config examples/hubble-taxii-config.yaml || true
+
+      - name: Verify Hubble SCOs (ipv4-addr + domain-name)
+        run: |
+          curl -sf \
+            -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
+            -H "Accept: application/taxii+json;version=2.1" \
+            "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
+            -o /tmp/taxii_objects.json
+          python3 << 'EOF'
+          import json
+          d = json.load(open("/tmp/taxii_objects.json"))
+          objs = d.get("envelope", [])
+          types = {o["type"] for o in objs}
+          assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
+          assert "domain-name" in types, f"missing domain-name, got: {types}"
+          print(f"Hubble OK — {types}")
+          EOF
+
+      # ---------------------------------------------------------------
+      # Falco pipeline
+      # ---------------------------------------------------------------
+      - name: Run Falco pipeline
+        run: |
+          timeout 15 ./build/otelcol-stix \
+            --config examples/falco-taxii-config.yaml || true
+
+      - name: Verify Falco SCOs (ipv4-addr + domain-name + url + process)
+        run: |
+          curl -sf \
+            -H "Authorization: Bearer ${{ env.TAXII_TOKEN }}" \
+            -H "Accept: application/taxii+json;version=2.1" \
+            "${{ env.TAXII_API_ROOT }}collections/${{ env.TAXII_COLLECTION }}/objects/" \
+            -o /tmp/taxii_objects.json
+          python3 << 'EOF'
+          import json
+          d = json.load(open("/tmp/taxii_objects.json"))
+          objs = d.get("envelope", [])
+          types = {o["type"] for o in objs}
+          for want in ("ipv4-addr", "domain-name", "url", "process"):
+              assert want in types, f"missing {want}, got: {types}"
+          procs = [o for o in objs if o["type"] == "process"]
+          for p in procs:
+              assert "name" in p, f"process missing name: {p}"
+              assert "pid"  in p, f"process missing pid: {p}"
+          print(f"Falco OK — {types}")
+          EOF
+
+      - name: Dump Medallion logs on failure
+        if: failure()
+        run: docker logs medallion
