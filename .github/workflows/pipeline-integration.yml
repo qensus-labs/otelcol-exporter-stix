@@ -48,12 +48,13 @@ jobs:
             --name medallion \
             -p 9080:5000 \
             medallion-taxii:ci
-          # /taxii2/ requires auth — probe with credentials so 200 means ready
+          # /taxii2/ requires auth — probe with credentials so 200 means ready.
+          # Use || echo "000" so curl connection errors don't abort bash -e.
           for i in $(seq 1 30); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
               -u "${{ env.TAXII_USER }}:${{ env.TAXII_PASS }}" \
               -H "Accept: application/taxii+json;version=2.1" \
-              "${{ env.TAXII_URL }}/taxii2/")
+              "${{ env.TAXII_URL }}/taxii2/" 2>/dev/null || echo "000")
             if [ "$STATUS" = "200" ]; then
               echo "Medallion is ready"
               break
@@ -61,6 +62,11 @@ jobs:
             echo "Waiting for Medallion... ($i/30) [status=$STATUS]"
             sleep 2
           done
+          if [ "$STATUS" != "200" ]; then
+            echo "Medallion did not become ready in time"
+            docker logs medallion
+            exit 1
+          fi
 
       # ---------------------------------------------------------------
       # Helper: fetch current collection objects to a temp file
