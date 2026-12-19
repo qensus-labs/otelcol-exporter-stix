@@ -1,7 +1,7 @@
 receivers:
   filelog:
     include:
-      - /tmp/apache-logs/access.log
+      - ${env:TESTDATA_DIR}/apache/access.log
     start_at: beginning
     operators:
       # Parse Apache stix_combined log format:

@@ -1,0 +1,2 @@
+192.168.3.53 - - [19/Dec/2026:15:26:06 +0000] "GET / HTTP/1.1" 200 191 "-" "curl/8.21.0" malware-c2.badactor.example
+192.168.3.53 - - [19/Dec/2026:15:26:06 +0000] "GET /beacon HTTP/1.1" 404 236 "-" "curl/8.21.0" phishing-site.evil.example
