@@ -1,0 +1,41 @@
+receivers:
+  filelog:
+    include:
+      - /tmp/apache-logs/access.log
+    start_at: beginning
+    operators:
+      # Parse Apache stix_combined log format:
+      # %h %l %u %t "%r" %>s %b "%{Referer}i" "%{User-Agent}i" %{Host}i
+      - type: regex_parser
+        regex: '^(?P<client_ip>\S+) \S+ \S+ \[[^\]]+\] "(?P<request>[^"]*)" \d+ \S+ "[^"]*" "(?P<user_agent>[^"]*)" (?P<host>\S+)$'
+        parse_from: body
+        on_error: drop
+      # Drop entries with Host:port (not a valid domain indicator)
+      - type: filter
+        expr: 'attributes["host"] contains ":"'
+      # Drop entries with IPv6 zone suffix (unparseable as proper IP indicator)
+      - type: filter
+        expr: 'attributes["client_ip"] contains "%"'
+      # Map to OTEL semantic conventions expected by the STIX exporter
+      - type: move
+        from: attributes.client_ip
+        to: attributes["client.address"]
+      - type: move
+        from: attributes.host
+        to: attributes["server.address"]
+
+exporters:
+  stix:
+    mode: taxii
+    taxii:
+      APIRoot: http://127.0.0.1:9080/trustgroup1/
+      CollectionID: 91a7b528-80eb-42ed-a74d-c6fbd5a26116
+      BearerToken: "sandbox_12345"
+
+service:
+  pipelines:
+    logs:
+      receivers:
+        - filelog
+      exporters:
+        - stix
