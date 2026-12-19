@@ -90,7 +90,7 @@ jobs:
           python3 << 'EOF'
           import json
           d = json.load(open("/tmp/taxii_objects.json"))
-          objs = d.get("objects", [])
+          objs = d.get("envelope", [])
           types = {o["type"] for o in objs}
           assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
           assert "domain-name" in types, f"missing domain-name, got: {types}"
@@ -115,7 +115,7 @@ jobs:
           python3 << 'EOF'
           import json
           d = json.load(open("/tmp/taxii_objects.json"))
-          objs = d.get("objects", [])
+          objs = d.get("envelope", [])
           types = {o["type"] for o in objs}
           assert "ipv4-addr"   in types, f"missing ipv4-addr, got: {types}"
           assert "domain-name" in types, f"missing domain-name, got: {types}"
@@ -140,7 +140,7 @@ jobs:
           python3 << 'EOF'
           import json
           d = json.load(open("/tmp/taxii_objects.json"))
-          objs = d.get("objects", [])
+          objs = d.get("envelope", [])
           types = {o["type"] for o in objs}
           for want in ("ipv4-addr", "domain-name", "url", "process"):
               assert want in types, f"missing {want}, got: {types}"
